@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 import click
 from ..repository import get_repository
-from ._util import split_list
+from ._util import split_list, with_dependencies
 
 # Check Click version for compatibility
 CLICK_VERSION = tuple(int(x) for x in click.__version__.split('.')[:2])
@@ -80,8 +80,16 @@ def complete_analysis_names_multi(ctx, param, incomplete):
     **{COMPLETION_PARAM: complete_analysis_names_multi}
 )
 @click.option("--directory", help="Output directory (default: current directory)")
+@click.option(
+    "--no-dependencies",
+    is_flag=True,
+    help=(
+        "Don't add the analyses that the chosen analyses need (their "
+        "'needs:'); only warn about them."
+    ),
+)
 @click.option("--dry-run", is_flag=True, help="Show what would be done without doing it")
-def setup(name, preset, events, analyses, directory, dry_run):
+def setup(name, preset, events, analyses, directory, no_dependencies, dry_run):
     """
     Set up a NEW asimov project with GW events and analyses.
 
@@ -199,6 +207,7 @@ def setup(name, preset, events, analyses, directory, dry_run):
             )
 
         # Step 4: Configure analyses for each event
+        selected = []
         for analysis_name in analysis_list:
             analysis = repo.get_analysis(analysis_name)
 
@@ -218,7 +227,12 @@ def setup(name, preset, events, analyses, directory, dry_run):
                         click.style(f"Warning: Analysis '{analysis_name}' not found, skipping", fg="yellow")
                     )
                     continue
+            selected.append((analysis_name, analysis["file"]))
 
+        # Add whatever the chosen analyses need, dependencies first.
+        to_apply = with_dependencies(repo, selected, include=not no_dependencies)
+
+        for analysis_name, analysis_file in to_apply:
             for event_name in event_list:
                 event = repo.get_event(event_name)
                 if not event:
@@ -226,7 +240,7 @@ def setup(name, preset, events, analyses, directory, dry_run):
 
                 _run_step(
                     f"Configuring {analysis_name} for {event_name}",
-                    ["asimov", "apply", "-f", str(analysis["file"]), "-e", event_name],
+                    ["asimov", "apply", "-f", str(analysis_file), "-e", event_name],
                     cwd=str(project_dir),
                     dry_run=dry_run,
                 )

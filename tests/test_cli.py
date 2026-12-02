@@ -331,6 +331,230 @@ class RepositoryRobustnessTests(unittest.TestCase):
         self.assertEqual([e["name"] for e in events], ["GW150914_095045", "GWnull"])
 
 
+def _snapshot(files, top="data-main-abc123"):
+    """A GitLab-style tar.gz snapshot: one top-level directory holding ``files``."""
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, content in files.items():
+            data = textwrap.dedent(content).encode()
+            info = tarfile.TarInfo(f"{top}/{name}" if top else name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class FakeGitLab:
+    """Stands in for requests.get against the GitLab API."""
+
+    def __init__(self, commit, archive):
+        self.commit, self.archive = commit, archive
+        self.archive_requests = 0
+        self.fail = False
+
+    def __call__(self, url, params=None, timeout=None):
+        import requests
+
+        if self.fail:
+            raise requests.ConnectionError("network is down")
+        response = unittest.mock.Mock()
+        response.raise_for_status = lambda: None
+        if "/repository/commits/" in url:
+            response.json = lambda: {"id": self.commit}
+        elif url.endswith("/repository/archive.tar.gz"):
+            self.archive_requests += 1
+            assert params == {"sha": self.commit}
+            response.content = self.archive
+        else:
+            raise AssertionError(f"unexpected request to {url}")
+        return response
+
+
+class RepositoryDownloadTests(unittest.TestCase):
+    """The asimov-data snapshot download, without touching the network."""
+
+    def setUp(self):
+        from datafind.repository import AsimovDataRepository
+
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        env_patch = unittest.mock.patch.dict(os.environ)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("ASIMOV_DATA_PATH", None)
+        self.repo = AsimovDataRepository(cache_dir=self.tmpdir)
+        self.gitlab = FakeGitLab(
+            "aaa111",
+            _snapshot({
+                "events/gwtc-2-1/GW150914_095045.yaml": "kind: event\nname: GW150914_095045\n",
+                "analyses/old.yaml": "kind: analysis\nname: old\n",
+            }),
+        )
+        get_patch = unittest.mock.patch("datafind.repository.requests.get", self.gitlab)
+        get_patch.start()
+        self.addCleanup(get_patch.stop)
+
+    def test_first_use_downloads_and_extracts_the_snapshot(self):
+        root = self.repo.ensure_available()
+        self.assertEqual(root, self.repo.repo_dir)
+        self.assertTrue((root / "events" / "gwtc-2-1" / "GW150914_095045.yaml").is_file())
+        self.assertEqual(self.repo._cached_commit(), "aaa111")
+        self.assertEqual([e["name"] for e in self.repo.list_events()], ["GW150914_095045"])
+
+    def test_update_with_no_new_commit_does_not_download_again(self):
+        self.repo.ensure_available()
+        self.repo.ensure_available(update=True)
+        self.assertEqual(self.gitlab.archive_requests, 1)
+
+    def test_new_commit_replaces_the_cached_copy(self):
+        self.repo.ensure_available()
+        self.gitlab.commit = "bbb222"
+        self.gitlab.archive = _snapshot({"analyses/new.yaml": "kind: analysis\nname: new\n"})
+        root = self.repo.ensure_available(update=True)
+        self.assertTrue((root / "analyses" / "new.yaml").is_file())
+        self.assertFalse((root / "analyses" / "old.yaml").exists())
+        self.assertEqual(self.repo._cached_commit(), "bbb222")
+
+    def test_failed_update_keeps_the_cached_copy(self):
+        self.repo.ensure_available()
+        self.gitlab.fail = True
+        root = self.repo.ensure_available(update=True)
+        self.assertTrue((root / "analyses" / "old.yaml").is_file())
+
+    def test_failed_first_download_raises_a_clear_error(self):
+        self.gitlab.fail = True
+        with self.assertRaisesRegex(RuntimeError, "ASIMOV_DATA_PATH"):
+            self.repo.ensure_available()
+
+    def test_snapshot_cannot_write_outside_the_cache(self):
+        self.gitlab.archive = _snapshot({"../escaped.yaml": "kind: analysis\n"}, top=None)
+        with self.assertRaises(RuntimeError):
+            self.repo.ensure_available()
+        self.assertFalse(os.path.exists(os.path.join(self.tmpdir, "..", "escaped.yaml")))
+        self.assertFalse(self.repo.repo_dir.exists())
+
+
+class DependencyResolutionTests(unittest.TestCase):
+    """Following ``needs:`` when choosing analyses."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        _build_fixture_repo(self.tmpdir)
+        blueprints = {
+            "get-data/standard.yaml": """
+                kind: analysis
+                name: get-calibration
+                pipeline: gwdata
+                ---
+                kind: analysis
+                name: get-psd
+                pipeline: gwdata
+                """,
+            "bilby/xphm.yaml": """
+                kind: analysis
+                name: bilby-xphm
+                pipeline: bilby
+                needs:
+                  - get-calibration
+                  - generate-psd
+                """,
+            "bayeswave/psd.yaml": """
+                kind: analysis
+                name: generate-psd
+                pipeline: bayeswave
+                needs:
+                  - get-psd
+                """,
+            "priors-a.yaml": "kind: analysis\nname: get-priors\npipeline: peconfigurator\n",
+            "priors-b.yaml": "kind: analysis\nname: get-priors\npipeline: peconfigurator\n",
+            "needs-priors.yaml": """
+                kind: analysis
+                name: needs-priors
+                pipeline: bilby
+                needs:
+                  - get-priors
+                  - not-anywhere
+                  - pipeline: bayeswave
+                """,
+            "loop-a.yaml": "kind: analysis\nname: loop-a\nneeds: [loop-b]\n",
+            "loop-b.yaml": "kind: analysis\nname: loop-b\nneeds: [loop-a]\n",
+        }
+        for name, content in blueprints.items():
+            _write(os.path.join(self.tmpdir, "analyses", name), content)
+        env_patch = unittest.mock.patch.dict(os.environ, {"ASIMOV_DATA_PATH": self.tmpdir})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        self.repo = get_repository()
+        self.analyses = os.path.join(self.tmpdir, "analyses")
+
+    def _resolve(self, *names):
+        from pathlib import Path
+
+        ordered, notes = self.repo.resolve_dependencies(
+            [Path(self.analyses, n) for n in names]
+        )
+        rel = [(os.path.relpath(p, self.analyses), by) for p, by in ordered]
+        return rel, notes
+
+    def test_dependencies_are_added_recursively_and_ordered_first(self):
+        ordered, notes = self._resolve("bilby/xphm.yaml")
+        self.assertEqual(
+            ordered,
+            [
+                ("get-data/standard.yaml", "bilby-xphm"),
+                ("bayeswave/psd.yaml", "bilby-xphm"),
+                ("bilby/xphm.yaml", None),
+            ],
+        )
+        # get-psd, needed by generate-psd, comes from get-data/standard.yaml,
+        # which was already added for get-calibration.
+        self.assertEqual([level for level, _ in notes], ["info", "info"])
+
+    def test_need_satisfied_within_the_same_file_adds_nothing(self):
+        ordered, notes = self._resolve("production-default.yaml")
+        self.assertEqual(ordered, [("production-default.yaml", None)])
+        self.assertEqual(notes, [])
+
+    def test_ambiguous_missing_and_conditional_needs_warn_without_adding(self):
+        ordered, notes = self._resolve("needs-priors.yaml")
+        self.assertEqual(ordered, [("needs-priors.yaml", None)])
+        messages = [m for level, m in notes if level == "warning"]
+        self.assertEqual(len(messages), 3)
+        self.assertIn("more than one blueprint", messages[0])
+        self.assertIn("priors-a.yaml", messages[0])
+        self.assertIn("isn't in asimov-data", messages[1])
+        self.assertIn("conditional", messages[2])
+
+    def test_dependency_cycle_terminates(self):
+        ordered, _ = self._resolve("loop-a.yaml")
+        self.assertEqual(sorted(p for p, _ in ordered), ["loop-a.yaml", "loop-b.yaml"])
+
+    def test_setup_applies_dependencies_before_the_chosen_analysis(self):
+        result = CliRunner().invoke(
+            gw,
+            ["setup", "--name", "p", "--events", "GW150914_095045",
+             "--analyses", "bilby-xphm", "--dry-run"],
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Adding get-calibration", result.output)
+        order = [result.output.index(f"Configuring {n} ") for n in ("standard", "psd", "bilby-xphm")]
+        self.assertEqual(order, sorted(order))
+
+    def test_no_dependencies_flag_only_warns(self):
+        result = CliRunner().invoke(
+            gw,
+            ["setup", "--name", "p", "--events", "GW150914_095045",
+             "--analyses", "bilby-xphm", "--no-dependencies", "--dry-run"],
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("not adding dependencies", result.output)
+        self.assertNotIn("Configuring standard ", result.output)
+        self.assertIn("Configuring bilby-xphm ", result.output)
+
+
 class GwCliHelpTests(unittest.TestCase):
     """Smoke tests that every command group wires up and shows help."""
 

@@ -4,7 +4,7 @@ Event-related CLI commands.
 
 import click
 from ..repository import get_repository
-from ._util import split_list
+from ._util import split_list, with_dependencies
 from .setup import complete_analysis_names_multi
 
 # Check Click version for compatibility
@@ -217,8 +217,16 @@ def show_event(name):
     # --analyses takes a comma-separated list, so complete each entry.
     **{COMPLETION_PARAM: complete_analysis_names_multi}
 )
+@click.option(
+    "--no-dependencies",
+    is_flag=True,
+    help=(
+        "Don't add the analyses that the chosen analyses need (their "
+        "'needs:'); only warn about them."
+    ),
+)
 @click.option("--dry-run", is_flag=True, help="Show what would be done without doing it")
-def add_event(name, analyses, dry_run):
+def add_event(name, analyses, no_dependencies, dry_run):
     """
     Add an event to the current asimov project.
 
@@ -288,6 +296,7 @@ def add_event(name, analyses, dry_run):
         if analyses:
             analysis_list = split_list(analyses)
 
+            selected = []
             for analysis_name in analysis_list:
                 analysis = repo.get_analysis(analysis_name)
 
@@ -296,8 +305,13 @@ def add_event(name, analyses, dry_run):
                         click.style(f"Warning: Analysis '{analysis_name}' not found, skipping.", fg="yellow")
                     )
                     continue
+                selected.append((analysis_name, analysis["file"]))
 
-                analysis_file = analysis["file"]
+            # Add whatever the chosen analyses need, dependencies first. If
+            # one is already on the event, asimov reports that and moves on.
+            to_apply = with_dependencies(repo, selected, include=not no_dependencies)
+
+            for analysis_name, analysis_file in to_apply:
                 cmd_analysis = ["asimov", "apply", "-f", str(analysis_file), "-e", name]
 
                 click.echo(
