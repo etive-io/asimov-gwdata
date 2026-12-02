@@ -130,8 +130,10 @@ class AsimovDataRepository:
             last_update = datetime.fromisoformat(metadata.get("last_update", ""))
             return datetime.now() - last_update > self.UPDATE_INTERVAL
         except Exception as e:
+            # If the last update time can't be read, staleness can't be
+            # judged; refresh rather than never updating again.
             logger.debug(f"Could not read metadata: {e}")
-            return False
+            return True
 
     def _update_metadata(self):
         """Update metadata file with last update time."""
@@ -193,7 +195,12 @@ class AsimovDataRepository:
                 except Exception as e:
                     logger.debug(f"Could not parse {event_file}: {e}")
 
-        return sorted(events, key=lambda x: x.get("time", 0))
+        # Events without a time (missing or null) sort last, rather than
+        # breaking the comparison between floats and None.
+        return sorted(
+            events,
+            key=lambda x: (x.get("time") is None, x.get("time") or 0),
+        )
 
     def get_event(self, name):
         """
@@ -223,7 +230,10 @@ class AsimovDataRepository:
         List available analysis templates.
 
         Args:
-            analysis_type: Filter by type (bilby, bayeswave, rift, or None for all)
+            analysis_type: Only return analyses whose type or pipeline
+                contains this text, case-insensitively (for example
+                ``bilby``, ``rift``, ``pe-configurator`` or ``gwdata``).
+                None returns every analysis.
 
         Returns:
             List of dicts with analysis information
@@ -283,7 +293,12 @@ class AsimovDataRepository:
 
         # Filter by type if specified
         if analysis_type:
-            analyses = [a for a in analyses if analysis_type in str(a.get("type", "")).lower()]
+            wanted = analysis_type.lower()
+            analyses = [
+                a for a in analyses
+                if wanted in str(a.get("type") or "").lower()
+                or wanted in str(a.get("pipeline") or "").lower()
+            ]
 
         return analyses
 
@@ -424,7 +439,7 @@ class AsimovDataRepository:
     @staticmethod
     def _infer_type(analysis_data):
         """Infer analysis type from pipeline name."""
-        pipeline = analysis_data.get("pipeline", "").lower()
+        pipeline = (analysis_data.get("pipeline") or "").lower()
         if "bilby" in pipeline:
             return "bilby"
         elif "bayeswave" in pipeline:
@@ -432,7 +447,7 @@ class AsimovDataRepository:
         elif "rift" in pipeline:
             return "rift"
         else:
-            return "other"
+            return pipeline or "other"
 
 
 # Singleton instance

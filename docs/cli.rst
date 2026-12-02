@@ -20,9 +20,33 @@ asimov gw Commands
 ``asimov-gwdata`` also registers a ``gw`` command group with asimov itself
 (via the ``asimov.commands`` plugin hook), providing higher-level project
 setup and event/analysis discovery on top of the `asimov/data
-<https://git.ligo.org/asimov/data>`_ blueprint repository. This repository
-is cloned to ``~/.asimov/gwdata/asimov-data`` on first use; set
-``ASIMOV_DATA_PATH`` to point at a different checkout instead.
+<https://git.ligo.org/asimov/data>`_ blueprint repository.
+
+The blueprint repository
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The first time an ``asimov gw`` command needs it, the blueprint repository is
+cloned to ``~/.asimov/gwdata/asimov-data`` from
+``https://git.ligo.org/asimov/data.git``. The clone is anonymous over HTTPS,
+so no git configuration, SSH key or LIGO credentials are needed: only the
+``git`` command on your ``PATH``. The checkout is refreshed with ``git pull``
+when it is more than a week old (the time of the last update is kept in
+``~/.asimov/gwdata/metadata.yaml``), or straight away with ``--update`` on the
+``events list`` and ``analyses list`` commands.
+
+To use a different checkout, for example a branch you are editing or a copy
+on a machine without network access, set ``ASIMOV_DATA_PATH`` to its
+directory. It is used as it is: it is never cloned or updated.
+
+.. code-block:: console
+
+   $ export ASIMOV_DATA_PATH=$HOME/src/asimov-data
+   $ asimov gw analyses list --type gwdata
+
+``asimov gw quickstart`` uses `questionary
+<https://pypi.org/project/questionary/>`_ for its prompts when it is
+installed (``pip install "asimov-gwdata[interactive]"``), and plain prompts
+otherwise.
 
 .. click:: datafind.cli:gw
    :prog: asimov gw

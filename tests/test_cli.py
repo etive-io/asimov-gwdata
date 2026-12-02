@@ -211,6 +211,126 @@ class GwCliRealProjectTests(unittest.TestCase):
         )
 
 
+class GwCliInputHandlingTests(unittest.TestCase):
+    """Comma-separated lists, shell completion, and the type filter."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        _build_fixture_repo(self.tmpdir)
+        _write(
+            os.path.join(self.tmpdir, "analyses", "get-data", "standard.yaml"),
+            """
+            kind: analysis
+            name: get-data-standard
+            pipeline: gwdata
+            """,
+        )
+        _write(
+            os.path.join(self.tmpdir, "analyses", "pe-configurator", "standard.yaml"),
+            """
+            kind: analysis
+            name: peconfigurator-standard
+            pipeline: peconfigurator
+            """,
+        )
+        env_patch = unittest.mock.patch.dict(os.environ, {"ASIMOV_DATA_PATH": self.tmpdir})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    def test_split_list_drops_blank_entries(self):
+        from datafind.cli._util import split_list
+
+        self.assertEqual(split_list("a, b,,c,"), ["a", "b", "c"])
+        self.assertEqual(split_list(" , "), [])
+        self.assertEqual(split_list(None), [])
+
+    def test_setup_ignores_trailing_and_doubled_commas(self):
+        result = CliRunner().invoke(
+            gw,
+            [
+                "setup", "--name", "p",
+                "--events", "GW150914_095045,",
+                "--analyses", "production-default,,",
+                "--dry-run",
+            ],
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertNotIn("not found", result.output)
+        self.assertIn("Analyses: production-default\n", result.output)
+
+    def test_events_add_completes_each_comma_separated_analysis(self):
+        from datafind.cli.events import add_event
+
+        param = next(p for p in add_event.params if p.name == "analyses")
+        completions = param.shell_complete(None, "production-default,get-data-st")
+        values = [getattr(c, "value", c) for c in completions]
+        self.assertIn("production-default,get-data-standard", values)
+
+    def test_type_filter_accepts_any_type_or_pipeline(self):
+        for wanted, expected in (
+            ("pe-configurator", "peconfigurator-standard"),
+            ("gwdata", "get-data-standard"),
+            ("BILBY", "production-default"),
+        ):
+            with self.subTest(type=wanted):
+                result = CliRunner().invoke(gw, ["analyses", "list", "--type", wanted])
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertIn(expected, result.output)
+
+        result = CliRunner().invoke(gw, ["analyses", "list", "--type", "gwdata"])
+        self.assertNotIn("production-default", result.output)
+
+    def test_setup_finds_multi_document_analysis_file_in_override_path(self):
+        # list_analyses() can't parse a multi-document file, so setup falls
+        # back to looking for the file directly; that lookup has to use
+        # ASIMOV_DATA_PATH rather than the default clone location.
+        with open(os.path.join(self.tmpdir, "analyses", "bundle.yaml"), "w") as f:
+            f.write("kind: analysis\nname: one\npipeline: bilby\n---\n"
+                    "kind: analysis\nname: two\npipeline: bilby\n")
+        result = CliRunner().invoke(
+            gw,
+            [
+                "setup", "--name", "p",
+                "--events", "GW150914_095045",
+                "--analyses", "bundle",
+                "--dry-run",
+            ],
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertNotIn("not found", result.output)
+        self.assertIn("bundle.yaml", result.output)
+
+
+class RepositoryRobustnessTests(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+
+    def test_unreadable_metadata_triggers_an_update(self):
+        from datafind.repository import AsimovDataRepository
+
+        repo = AsimovDataRepository()
+        repo.cache_dir = __import__("pathlib").Path(self.tmpdir)
+        repo.metadata_file = repo.cache_dir / "metadata.yaml"
+        repo.metadata_file.write_text("last_update: [this is not a date\n")
+        self.assertTrue(repo._needs_update())
+
+    def test_events_with_null_time_sort_last(self):
+        _build_fixture_repo(self.tmpdir)
+        _write(
+            os.path.join(self.tmpdir, "events", "gwtc-2-1", "GWnull.yaml"),
+            """
+            kind: event
+            name: GWnull
+            event time: null
+            """,
+        )
+        with unittest.mock.patch.dict(os.environ, {"ASIMOV_DATA_PATH": self.tmpdir}):
+            events = get_repository().list_events()
+        self.assertEqual([e["name"] for e in events], ["GW150914_095045", "GWnull"])
+
+
 class GwCliHelpTests(unittest.TestCase):
     """Smoke tests that every command group wires up and shows help."""
 

@@ -40,9 +40,12 @@ def analyses():
 @click.option(
     "--type",
     "analysis_type",
-    type=click.Choice(["bilby", "bayeswave", "rift", "all"], case_sensitive=False),
     default="all",
-    help="Filter by analysis type",
+    help=(
+        "Only list analyses whose type or pipeline contains this text "
+        "(case-insensitive), e.g. bilby, rift, pe-configurator or gwdata. "
+        "Defaults to all."
+    ),
 )
 @click.option("--update", is_flag=True, help="Update local repository cache")
 def list_analyses(analysis_type, update):
@@ -60,7 +63,7 @@ def list_analyses(analysis_type, update):
         repo.ensure_available(update=update)
 
         # Get analyses
-        type_filter = None if analysis_type == "all" else analysis_type
+        type_filter = None if analysis_type.lower() == "all" else analysis_type
         analyses_list = repo.list_analyses(analysis_type=type_filter)
 
         if not analyses_list:

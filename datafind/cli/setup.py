@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 import click
 from ..repository import get_repository
+from ._util import split_list
 
 # Check Click version for compatibility
 CLICK_VERSION = tuple(int(x) for x in click.__version__.split('.')[:2])
@@ -87,9 +88,12 @@ def setup(name, preset, events, analyses, directory, dry_run):
     This command creates a new project directory and initializes it with events
     and analyses. If you want to add events to an existing project, use:
 
+    \b
         asimov gw events add <event> --analyses <analyses>
 
     The setup command automates:
+
+    \b
     1. Initialize asimov project
     2. Apply default configurations (production-pe, priors, etc.)
     3. Add events
@@ -97,17 +101,21 @@ def setup(name, preset, events, analyses, directory, dry_run):
 
     Examples:
 
+    \b
         # Production setup with one event
         asimov gw setup --name my-analysis --events GW150914_095045
 
+    \b
         # Multiple events
         asimov gw setup --name gwtc3-sample \\
             --events GW150914_095045,GW151012_095443,GW151226_033853
 
+    \b
         # Testing configuration (lighter, faster)
         asimov gw setup --name test-run --preset testing \\
             --events GW150914_095045
 
+    \b
         # Custom analyses
         asimov gw setup --name custom --events GW150914_095045 \\
             --analyses bilby-imrphenomxphm,bayeswave-psd
@@ -117,11 +125,12 @@ def setup(name, preset, events, analyses, directory, dry_run):
     try:
         # Ensure repository is available
         click.echo("Checking asimov-data repository...")
-        repo.ensure_available()
+        # The directory in use, which honours ASIMOV_DATA_PATH.
+        repo_root = repo.ensure_available()
 
         # Parse event and analysis lists
-        event_list = [e.strip() for e in events.split(",")]
-        analysis_list = [a.strip() for a in analyses.split(",")]
+        event_list = split_list(events)
+        analysis_list = split_list(analyses)
 
         # Determine project directory
         if directory:
@@ -196,7 +205,7 @@ def setup(name, preset, events, analyses, directory, dry_run):
             # If not found by analysis name, try to find by file stem
             if not analysis:
                 # Try to find file by name in analyses directory
-                analyses_dir = repo.repo_dir / "analyses"
+                analyses_dir = repo_root / "analyses"
                 analysis_file = analyses_dir / f"{analysis_name}.yaml"
                 if analysis_file.exists():
                     analysis = {
@@ -348,8 +357,7 @@ def quickstart():
             )
             # Try to parse as numbers or names
             selected_events = []
-            for item in event_input.split(","):
-                item = item.strip()
+            for item in split_list(event_input):
                 if item.isdigit():
                     idx = int(item) - 1
                     if 0 <= idx < len(catalog_events):
@@ -484,7 +492,7 @@ def quickstart():
             if "custom" in selected_analyses:
                 selected_analyses.remove("custom")
                 custom = click.prompt("Enter analysis names (comma-separated)", type=str)
-                selected_analyses.extend([a.strip() for a in custom.split(",")])
+                selected_analyses.extend(split_list(custom))
         else:
             # Simple prompt without questionary
             click.echo("\nAvailable analyses:")
@@ -507,8 +515,7 @@ def quickstart():
             )
 
             selected_analyses = []
-            for item in analysis_input.split(","):
-                item = item.strip()
+            for item in split_list(analysis_input):
                 if item.isdigit():
                     idx = int(item) - 1
                     if 0 <= idx < len(choice_list):

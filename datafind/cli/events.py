@@ -4,6 +4,8 @@ Event-related CLI commands.
 
 import click
 from ..repository import get_repository
+from ._util import split_list
+from .setup import complete_analysis_names_multi
 
 # Check Click version for compatibility
 CLICK_VERSION = tuple(int(x) for x in click.__version__.split('.')[:2])
@@ -17,22 +19,6 @@ def complete_event_name(ctx, param, incomplete):
         repo.ensure_available()
         events = repo.list_events()
         return [e["name"] for e in events if e["name"].startswith(incomplete)]
-    except Exception:
-        return []
-
-
-def complete_analysis_name(ctx, param, incomplete):
-    """Shell completion for analysis names."""
-    try:
-        repo = get_repository()
-        repo.ensure_available()
-        analyses = repo.list_analyses()
-        # Include both analysis names and file stems
-        names = set()
-        for a in analyses:
-            names.add(a["name"])
-            names.add(a["file"].stem)
-        return [name for name in names if name.startswith(incomplete)]
     except Exception:
         return []
 
@@ -228,7 +214,8 @@ def show_event(name):
 @click.option(
     "--analyses",
     help="Comma-separated list of analyses to apply (optional)",
-    **{COMPLETION_PARAM: complete_analysis_name}
+    # --analyses takes a comma-separated list, so complete each entry.
+    **{COMPLETION_PARAM: complete_analysis_names_multi}
 )
 @click.option("--dry-run", is_flag=True, help="Show what would be done without doing it")
 def add_event(name, analyses, dry_run):
@@ -299,7 +286,7 @@ def add_event(name, analyses, dry_run):
 
         # Apply analyses if specified
         if analyses:
-            analysis_list = [a.strip() for a in analyses.split(",")]
+            analysis_list = split_list(analyses)
 
             for analysis_name in analysis_list:
                 analysis = repo.get_analysis(analysis_name)
