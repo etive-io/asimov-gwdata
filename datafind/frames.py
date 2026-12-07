@@ -92,8 +92,28 @@ class Frame:
         return data[nearest].value
 
 
+def _write_cache_files(files):
+    """
+    Write a LAL-format cache file, ``cache/{detector}.cache``, for each detector.
+
+    Parameters
+    ----------
+    files : dict
+      The names of the files in ``frames/``, indexed by detector name.
+    """
+    os.makedirs("cache", exist_ok=True)
+    for detector, frame_files in files.items():
+        cache_string = ""
+        for frame_file in frame_files:
+            cf = frame_file.split(".")[0].split("-")
+            path = os.path.abspath(os.path.join("frames", frame_file))
+            cache_string += f"{cf[0]}\t{cf[1]}\t{cf[2]}\t{cf[3]}\tfile://localhost{path}\n"
+        with open(os.path.join("cache", f"{detector}.cache"), "w") as cache_file:
+            cache_file.write(cache_string)
+
+
 def get_data_frames_private(
-    types, start, end, download=False, host="datafind.igwn.org"
+    types, start, end, download=False, host="datafind.igwn.org", write_cache=True
 ):
     """
     Gather data frames which are not available via GWOSC.
@@ -110,6 +130,10 @@ def get_data_frames_private(
       Choose whether to download the frame files, or
       simply return the URL.
       Defaults to False (will not download the files.)
+    host : str, optional
+      The datafind server to query.
+    write_cache : bool, optional
+      Write cache files for downloaded frames. Defaults to True.
 
     Returns
     -------
@@ -145,6 +169,8 @@ def get_data_frames_private(
             files[ifo] = []
             for url in det_urls:
                 files[ifo].append(download_file(url, directory="frames"))
+        if write_cache:
+            _write_cache_files(files)
     return urls, files
 
 
@@ -208,15 +234,7 @@ def get_data_frames_gwosc(detectors, start, end, duration):
         urls[detector] = det_urls_dur
         files[detector] = det_files
 
-    os.makedirs("cache", exist_ok=True)
-    for detector in detectors:
-        cache_string = ""
-        for frame_file in files[detector]:
-            cf = frame_file.split(".")[0].split("-")
-            frame_file = os.path.join("frames", frame_file)
-            cache_string += f"{cf[0]}\t{cf[1]}\t{cf[2]}\t{cf[3]}\tfile://localhost{os.path.abspath(frame_file)}\n"
-        with open(os.path.join("cache", f"{detector}.cache"), "w") as cache_file:
-            cache_file.write(cache_string)
+    _write_cache_files(files)
 
     logger.info("Frames found")
     for det, url in files.items():

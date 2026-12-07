@@ -4,6 +4,7 @@ Tests to check that frames can be properly accessed.
 
 import unittest
 import os
+import tempfile
 import datafind.frames
 import requests.exceptions
 
@@ -77,6 +78,48 @@ class TestLIGOFramesWithMocks(unittest.TestCase):
             self.assertIn('H1_HOFT_C02', urls['H1'][0])
             self.assertIn('L1_HOFT_C02', urls['L1'][0])
     
+    def _download_private(self, **kwargs):
+        """Run a mocked OSDF download in a temporary directory."""
+        def mock_find_urls(site, frametype, gpsstart, gpsend, **kw):
+            return [
+                f"osdf:///igwn/{site}-{frametype}-{start}-4096.gwf"
+                for start in (1126256640, 1126260736)
+            ]
+
+        origin = os.getcwd()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, origin)
+        os.chdir(directory.name)
+        with patch("datafind.frames.find_urls", side_effect=mock_find_urls), \
+             patch("datafind.frames.download_file",
+                   side_effect=lambda url, directory: url.split("/")[-1]):
+            datafind.frames.get_data_frames_private(
+                ["H1:H1_HOFT", "L1:L1_HOFT"], 1126260000, 1126261000, **kwargs
+            )
+
+    def test_private_download_writes_cache_files(self):
+        self._download_private(download=True)
+        for ifo in ("H1", "L1"):
+            with open(os.path.join("cache", f"{ifo}.cache")) as handle:
+                lines = handle.read().splitlines()
+            self.assertEqual(len(lines), 2)
+            path = os.path.abspath(
+                os.path.join("frames", f"{ifo[0]}-{ifo}_HOFT-1126256640-4096.gwf")
+            )
+            self.assertEqual(
+                lines[0].split("\t"),
+                [ifo[0], f"{ifo}_HOFT", "1126256640", "4096", f"file://localhost{path}"],
+            )
+
+    def test_private_lookup_without_download_writes_no_cache(self):
+        self._download_private()
+        self.assertFalse(os.path.exists("cache"))
+
+    def test_private_download_can_skip_cache(self):
+        self._download_private(download=True, write_cache=False)
+        self.assertFalse(os.path.exists("cache"))
+
     def test_gwosc_frames_with_mock(self):
         """Test getting GWOSC frames using a mock."""
         def mock_get_urls(detector, start, end, **kwargs):

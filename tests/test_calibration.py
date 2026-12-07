@@ -183,6 +183,24 @@ class FindCalibrationsOnCitTests(unittest.TestCase):
 
 
 @unittest.skipIf(logged_in==False, "No scitoken was found")
+class TestFrameCalibrationCaches(unittest.TestCase):
+    """Frames fetched to read calibration must not replace the analysis caches."""
+
+    def test_no_cache_files_requested(self):
+        with patch("datafind.calibration.get_data_frames_private",
+                   return_value=({}, {"V1": ["V-V1_TEST-0-100.gwf"]})) as lookup, \
+             patch("datafind.calibration.Frame") as frame, \
+             patch.object(CalibrationUncertaintyEnvelope, "from_frame"):
+            frame.return_value.__contains__.return_value = False
+            get_calibration_from_frame(
+                ifo="V1", time=1415277701, prefix="V1:Hrec",
+                timestamp_channel="V1:Hrec_lastWriteGPS", frametype="V1:V1_TEST",
+            )
+        self.assertEqual(lookup.call_count, 2)
+        for call in lookup.call_args_list:
+            self.assertFalse(call.kwargs["write_cache"])
+
+
 class TestFrameCalibration(unittest.TestCase):
     """Test the workflow for finding a frame and extracting a calibration envelope."""
     def setUp(self):

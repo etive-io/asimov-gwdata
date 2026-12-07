@@ -6,6 +6,9 @@ pipeline: gwdata
 # lookup against the fake calibration archive built in CI, rather than the
 # event's real (O1-era, unsupported) time.
 event time: 1400000000
+# The time window follows the analysis segment, so move that too.
+likelihood:
+  segment start: 1399999998
 download:
   - calibration
 locations:
