@@ -176,7 +176,7 @@ jobs:
       # fetch up to 5 times with a 15s backoff. Do the same here per
       # detector, skipping any that's already cached from a prior attempt.
       # Values mirror gwosc_frames.yaml ("file length: 32") and
-      # gwosc_event.yaml ("event time: 1126259462.391") exactly -- keep them
+      # gwosc_event.yaml ("segment start: 1126259460.391", "segment length: 4") -- keep them
       # in sync if either blueprint changes.
       - name: Pre-fetch the real GWOSC frame (condor jobs have no network)
         uses: etive-io/actions/run-asimov-command@v1
@@ -192,7 +192,7 @@ jobs:
             for detector in ['H1', 'L1']:
                 for attempt in range(1, max_attempts + 1):
                     try:
-                        get_data_frames_gwosc([detector], 1126259461.391, 1126259463.391, 32)
+                        get_data_frames_gwosc([detector], 1126259460.391, 1126259464.391, 32)
                         break
                     except Exception as e:
                         print(f'Attempt {attempt}/{max_attempts} to fetch {detector} failed: {e!r}')
@@ -298,7 +298,7 @@ jobs:
       # doesn't support O1 at all), the public DCC's O1 coverage starts
       # before GW150914, so this scenario also demonstrates public-DCC
       # calibration succeeding for a time local-storage can't serve. Value
-      # mirrors scenario 1's frame pre-fetch (event time minus 1s) exactly.
+      # mirrors the segment start used by scenario 1's frame pre-fetch.
       - name: Pre-fetch the real DCC calibration archive (condor jobs have no network)
         uses: etive-io/actions/run-asimov-command@v1
         with:
@@ -312,7 +312,7 @@ jobs:
             max_attempts = 5
             for attempt in range(1, max_attempts + 1):
                 try:
-                    get_calibration_from_dcc(1126259461.391, interferometers=['H1', 'L1'])
+                    get_calibration_from_dcc(1126259460.391, interferometers=['H1', 'L1'])
                     break
                 except Exception as e:
                     print(f'Attempt {attempt}/{max_attempts} failed: {e!r}')

@@ -124,6 +124,38 @@ class TestDatafindTemplate(unittest.TestCase):
         self.assertEqual(rendered["calibration version"], "v1")
 
 
+class TestTimeWindow(unittest.TestCase):
+    """The requested time window should cover the analysis segment."""
+
+    def assertWindow(self, meta, start, end):
+        time = render({"event time": 1126259462.5, **meta})["time"]
+        self.assertAlmostEqual(time["start"], start)
+        self.assertAlmostEqual(time["end"], end)
+
+    def test_segment_start_and_length(self):
+        self.assertWindow(
+            {"data": {"segment length": 8},
+             "likelihood": {"segment start": 1126259450.5}},
+            1126259450.5, 1126259458.5,
+        )
+
+    def test_segment_length_only(self):
+        self.assertWindow({"data": {"segment length": 8}}, 1126259456.5, 1126259464.5)
+
+    def test_likelihood_without_segment_start(self):
+        self.assertWindow(
+            {"data": {"segment length": 8}, "likelihood": {"sample rate": 2048}},
+            1126259456.5, 1126259464.5,
+        )
+
+    def test_no_segment_length(self):
+        self.assertWindow({}, 1126259461.5, 1126259463.5)
+        self.assertWindow(
+            {"data": {}, "likelihood": {"segment start": 1126259450.5}},
+            1126259461.5, 1126259463.5,
+        )
+
+
 class TestSourceNilGuard(unittest.TestCase):
     """
     Regression tests for a template crash where a blueprint setting

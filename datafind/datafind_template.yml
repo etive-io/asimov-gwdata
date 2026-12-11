@@ -23,8 +23,18 @@
 
 interferometers: {{ ifos }}
 time:
-  start: {{ production.meta['event time'] | plus: -1 }} 
-  end:  {{ production.meta['event time'] | plus: 1 }} 
+{%- if data and data contains 'segment length' %}
+{%- if likelihood and likelihood contains 'segment start' %}
+  start: {{ likelihood['segment start'] }}
+  end: {{ likelihood['segment start'] | plus: data['segment length'] }}
+{%- else %}
+  start: {{ production.meta['event time'] | plus: 2 | minus: data['segment length'] }}
+  end: {{ production.meta['event time'] | plus: 2 }}
+{%- endif %}
+{%- else %}
+  start: {{ production.meta['event time'] | plus: -1 }}
+  end: {{ production.meta['event time'] | plus: 1 }}
+{%- endif %}
   duration: {{ production.meta['file length'] | default: 32 }} 
 data: {{ production.meta['download'] | default: "['frames']" }}
 {%- assign source = production.meta['source'] -%}
